@@ -151,7 +151,7 @@ def advice_rows(targets, orders, quantities, cash, prices, eligible, strategy_id
     return rows
 
 
-def preview(context, definition, cash, holdings):
+def preview(context, definition, cash, holdings, quotes=None):
     """真实账户试算使用与回放一致的目标与订单规则，输入不落盘。"""
     if definition.get('kind') == 'valuation_bands':
         from src.formal_valuation import PREVIEW_REASON
@@ -166,7 +166,18 @@ def preview(context, definition, cash, holdings):
     days = {h['symbol']: h['holding_days'] for h in holdings}
     if set(quantities) - set(context['prices']):
         raise ValueError('持仓包含当前策略池外或无价格标的')
-    prices = context['prices']
+    if quotes:
+        missing = set(context['prices']) - set(quotes)
+        if missing:
+            raise ValueError('账户试算缺少报价：' + '、'.join(sorted(missing)))
+        price_dates = {str(quote.get('date', '')) for quote in quotes.values()}
+        if len(price_dates) != 1 or next(iter(price_dates)) < str(context['date']):
+            raise ValueError('账户试算报价日期不一致或早于信号日')
+        prices = {symbol: float(quotes[symbol]['price']) for symbol in context['prices']}
+        price_date = next(iter(price_dates))
+    else:
+        prices = context['prices']
+        price_date = str(context['date'])
     nav = cash + sum(q * prices[s] for s, q in quantities.items())
     if not np.isfinite(nav) or nav <= 0:
         raise ValueError('账户总资产必须大于0')
@@ -183,7 +194,8 @@ def preview(context, definition, cash, holdings):
     orders = plan_orders(targets, quantities, cash, prices, context['adv'], policy)
     return {'account': nav, 'cash': cash, 'signal_date': context['date'], 'targets': targets,
             'rows': advice_rows(targets, orders, quantities, cash, prices, context['eligible'], definition['id']),
-            'paper_only': True, 'basis': '输入账户在上述历史信号收盘时点的持仓与可用现金；不预支卖出所得'}
+            'price_date': price_date, 'paper_only': True,
+            'basis': '输入账户按信号日目标与最新行情日报价估算；不预支卖出所得'}
 
 
 def context_at(market, date, scores, allowed_symbols):

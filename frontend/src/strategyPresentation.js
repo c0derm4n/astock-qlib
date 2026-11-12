@@ -12,7 +12,9 @@ export const isDividendBandStrategy = strategy => [strategy?.kind, strategy?.def
   || strategy?.id === 'dividend_band_a'
 
 export function strategyDisplayName(strategy) {
-  return isDividendBandStrategy(strategy) ? '积极策略 · 红利低波＋国债' : strategy?.name || '正式策略'
+  if (isValuationStrategy(strategy)) return '平衡策略 · 沪深300PE（等权）'
+  if (strategy?.id === 'trend200_vol15') return '积极策略 · 通信/黄金'
+  return isDividendBandStrategy(strategy) ? '稳健策略 · 红利低波＋国债' : strategy?.name || '正式策略'
 }
 
 export function presentStrategy(strategy) {
@@ -27,8 +29,7 @@ export const executionBasisLabel = (basis, fallback = '下一交易日收盘（1
   next_session_open: '下一交易日开盘（09:30 窗口）模拟执行',
 }[basis] || basis || fallback)
 
-export const accountPreviewAvailable = strategy => !isDividendBandStrategy(strategy)
-  && strategy?.capabilities?.account_preview !== false
+export const accountPreviewAvailable = strategy => !!strategy && strategy.capabilities?.account_preview !== false
 
 export const accountPreviewReason = strategy => strategy?.capabilities?.reason
   || (isDividendBandStrategy(strategy)
@@ -44,9 +45,9 @@ export function resolveStrategyId(requested, strategies, fallback = 'csi300_pe_e
 
 export function strategyNavLabel(strategy) {
   const labels = {
-    trend200_vol15: '平衡策略',
-    csi300_pe_equal: '稳健策略',
-    dividend_band_a: '积极策略',
+    trend200_vol15: '积极策略',
+    csi300_pe_equal: '平衡策略',
+    dividend_band_a: '稳健策略',
   }
   return labels[strategy?.id] || strategy?.name || '正式策略'
 }

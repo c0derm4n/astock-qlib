@@ -191,28 +191,54 @@ class FormalAPITests(unittest.TestCase):
             self.assertEqual(s['series']['dates'][0], '2016-09-12')
             self.assertEqual(s['series']['capital'][0], 1e6)
             self.assertEqual(s['run_id'], snap['run_id'])
-            r = self.request('POST', f'/api/strategies/{s["id"]}/preview', json={
-                'run_id': snap['run_id'], 'cash': 1e6, 'holdings': []}, headers={'X-Local-Request': '1'})
-            if s.get('kind') == 'valuation_bands':
-                self.assertEqual(r.status_code, 400, r.text)
-                self.assertIn('批次', r.json()['detail'])
-                self.assertEqual(s['validation']['ledger']['status'], 'passed')
-            elif s.get('kind') == 'index_benchmark':
+            fake_quotes = {symbol: {'symbol': symbol, 'date': s['data_end'], 'price': price, 'source': 'test raw close'}
+                           for symbol, price in [('SH510300', 4.), ('SH515880', .6),
+                                                 ('SH518880', 8.), ('SH512890', 2.), ('SH511260', 100.)]}
+            required = {a['symbol'] for a in s.get('preview_assets', [])}
+            fake_quotes = {symbol: quote for symbol, quote in fake_quotes.items() if symbol in required}
+            at = pd.Timestamp(s['data_end'], tz='Asia/Shanghai') + pd.Timedelta(days=1, hours=10)
+            with patch('src.formal_service.now', return_value=at), patch(
+                    'src.account_preview.reference_quotes', return_value=fake_quotes):
+                r = self.request('POST', f'/api/strategies/{s["id"]}/preview', json={
+                    'run_id': snap['run_id'], 'cash': 1e6, 'holdings': []}, headers={'X-Local-Request': '1'})
+            if s.get('kind') == 'index_benchmark':
                 self.assertEqual(r.status_code, 400, r.text)
                 self.assertIn('指数', r.json()['detail'])
                 self.assertEqual(s['advice']['rows'], [])
-            elif s.get('kind') == 'dividend_band':
-                self.assertEqual(r.status_code, 400, r.text)
-                self.assertIn('等值', r.json()['detail'])
+            elif s.get('kind') in ('valuation_bands', 'dividend_band'):
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertTrue(s['capabilities']['account_preview'])
+                self.assertEqual(r.json()['mode'], 'fresh_entry')
+                self.assertEqual({h['symbol'] for h in r.json()['suggested_holdings']}, required)
+                self.assertGreaterEqual(r.json()['suggested_cash'], 0.)
                 self.assertFalse(s['capabilities']['executable_orders'])
                 self.assertEqual(s['validation']['ledger']['status'], 'passed')
-                self.assertTrue(s['advice']['paper_only'])
-                self.assertTrue(all(row['quantity'] is None for row in s['advice']['rows']))
+                if s.get('kind') == 'dividend_band':
+                    self.assertTrue(s['advice']['paper_only'])
+                    self.assertTrue(all(row['quantity'] is None for row in s['advice']['rows']))
             else:
                 self.assertEqual(r.status_code, 200, r.text)
                 self.assertLessEqual(sum(x['estimated_amount'] for x in r.json()['rows'] if x['side'] == 'buy'), 1e6)
                 self.assertTrue(all(x['quantity'] % 100 == 0 for x in r.json()['rows'] if x['side'] == 'buy'))
+            self.assertEqual(r.json()['price_date'], s['data_end'])
             bad = self.request('POST', f'/api/strategies/{s["id"]}/preview', json={
                 'run_id': snap['run_id'], 'cash': 1e6, 'holdings': [{'symbol': 'SH513100', 'quantity': 100}]},
                 headers={'X-Local-Request': '1'})
             self.assertEqual(bad.status_code, 400)
+
+    def test_latest_close_preview_is_read_only_and_bound_to_snapshot(self):
+        if not (ROOT / 'output/strategies/current.json').exists():
+            self.skipTest('尚无正式快照')
+        snap = self.request('GET', '/api/strategies').json()
+        result = self.request('GET', f'/api/strategies/latest-close?run_id={snap["run_id"]}')
+        self.assertEqual(result.status_code, 200, result.text)
+        data = result.json()
+        self.assertTrue(data['non_formal'])
+        self.assertEqual(data['run_id'], snap['run_id'])
+        self.assertEqual({item['id'] for item in data['strategies']},
+                         {d['id'] for d in registry()['strategies']})
+        for item in data['strategies']:
+            self.assertIsNone(item['error'], item)
+            self.assertEqual(item['signal_date'], data['preview_signal_date'])
+        stale = self.request('GET', '/api/strategies/latest-close?run_id=20000101-000000-00000000')
+        self.assertEqual(stale.status_code, 409)

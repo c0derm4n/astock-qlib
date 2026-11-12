@@ -49,6 +49,14 @@ def refresh_status():
     return strategy_service.status()
 
 
+@router.get('/latest-close')
+def latest_close(run_id: str | None = None):
+    try:
+        return strategy_service.latest_close(run_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
 @router.post('/refresh')
 def refresh(req: RefreshRequest, request: Request):
     local_mutation(request)

@@ -50,14 +50,15 @@
     <WeeklyHoldings v-if="!isIndex" :strategy="strategy" />
     <StrategyChart :strategy="strategy" />
     <WeeklyAllocation v-if="!isIndex" :strategy="strategy" />
-    <details v-if="previewEnabled" class="account-details"><summary>用我的账户试算 <span>输入信号收盘时的现金与持仓</span></summary>
+    <AccountPreview v-if="previewEnabled && strategy.capabilities?.preview_mode === 'fresh_entry'" :strategy="strategy" />
+    <details v-else-if="previewEnabled" class="account-details"><summary>用我的账户试算 <span>输入信号收盘时的现金与持仓</span></summary>
       <p class="muted-note">试算基于 {{ strategy.advice?.signal_date || '最新' }} 收盘信号。{{ strategy.runtime?.advice_label }}；结果只供模拟核对，真实账户输入不保存。</p>
       <form @submit.prevent="calculate"><div class="account-cash"><label :for="`cash-${strategy.id}`">可用现金（元）</label><input :id="`cash-${strategy.id}`" v-model.number="cash" type="number" min="0" max="1000000000000" step="0.01" required></div>
         <div v-for="(h, i) in holdings" :key="i" class="holding-input"><label>ETF代码<select v-model="h.symbol" required><option value="" disabled>选择ETF</option><option v-for="s in symbols" :key="s.symbol" :value="s.symbol">{{ s.code }} {{ s.name }}</option></select></label><label>持有份额<input v-model.number="h.quantity" type="number" min="0" max="10000000000" step="1" required></label><label>已持有交易日<input v-model.number="h.holding_days" type="number" min="0" max="10000" required></label><button type="button" class="remove-holding" @click="holdings.splice(i, 1)" :aria-label="`删除第${i + 1}行持仓`">移除</button></div>
         <div class="account-actions"><button type="button" class="secondary-button" @click="holdings.push({ symbol: '', quantity: 100, holding_days: 0 })" :disabled="holdings.length >= 29">＋ 添加持仓</button><button class="primary-button" :disabled="calculating">{{ calculating ? '计算中…' : '生成账户试算' }}</button></div>
       </form>
       <p v-if="calcError" role="alert" class="inline-error">{{ calcError }}</p>
-      <div v-if="calculation" class="calculation-result"><p>输入账户估值 {{ money(calculation.account) }}元 · {{ calculation.basis }}</p><div class="table-scroll"><table><thead><tr><th>ETF</th><th>动作</th><th class="numeric">份额</th><th class="numeric">目标权重</th></tr></thead><tbody><tr v-for="r in calculation.rows" :key="r.symbol"><td>{{ r.name }} <small>{{ r.code }}</small></td><td>{{ sideName(r.side) }}</td><td class="numeric">{{ money(r.quantity, r.quantity % 1 ? 2 : 0) }}</td><td class="numeric">{{ pct(r.target_weight) }}</td></tr><tr v-if="!calculation.rows.length"><td colspan="4">无调仓指令，保持现金。</td></tr></tbody></table></div></div>
+      <div v-if="calculation" class="calculation-result"><p>输入账户估值 {{ money(calculation.account) }}元 · 信号日 {{ calculation.signal_date }} · 报价日 {{ calculation.price_date }} · {{ calculation.basis }}</p><div class="table-scroll"><table><thead><tr><th>ETF</th><th>动作</th><th class="numeric">份额</th><th class="numeric">目标权重</th></tr></thead><tbody><tr v-for="r in calculation.rows" :key="r.symbol"><td>{{ r.name }} <small>{{ r.code }}</small></td><td>{{ sideName(r.side) }}</td><td class="numeric">{{ money(r.quantity, r.quantity % 1 ? 2 : 0) }}</td><td class="numeric">{{ pct(r.target_weight) }}</td></tr><tr v-if="!calculation.rows.length"><td colspan="4">无调仓指令，保持现金。</td></tr></tbody></table></div></div>
     </details>
     <details v-else class="account-details account-unavailable"><summary>账户试算 <span>当前策略不支持</span></summary><div class="unavailable-content"><b>暂不可用</b><p>{{ previewReason }}</p><p>{{ previewUnavailableDetail }}</p></div></details>
     <footer class="strategy-footer"><span>{{ strategy.data_start }} — {{ strategy.data_end }}</span><span>{{ strategy.account_basis }}</span></footer>
@@ -67,6 +68,7 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import api from '../api'
+import AccountPreview from './AccountPreview.vue'
 import DividendSignalPanel from './DividendSignalPanel.vue'
 import StrategyChart from './StrategyChart.vue'
 import WeeklyHoldings from './WeeklyHoldings.vue'

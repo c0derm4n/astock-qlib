@@ -12,6 +12,8 @@ from src.formal_service import ROOT, OUT, runtime_status, now, preview
 from src.formal_rules import registry
 from src.runs import sha256
 from backend.data_service import ArtifactUnavailableError
+from src import account_preview as personal_preview
+from src import latest_close as latest_close_preview
 
 _lock = threading.Lock()
 _cache = {}
@@ -48,6 +50,7 @@ def snapshot():
                       'strategies': copy.deepcopy(_cache['payloads'])}
         for item in result['strategies']:
             item['runtime'] = runtime_status(item)
+            personal_preview.decorate_strategy(item)
         return result
     except (OSError, KeyError, ValueError) as exc:
         raise ArtifactUnavailableError('正式策略快照尚不可用，请运行刷新：' + str(exc)) from exc
@@ -67,10 +70,24 @@ def account_preview(id_, run_id, cash, holdings):
     definition = next(d for d in registration['registry']['strategies'] if d['id'] == id_)
     # 与所见快照绑定。并发刷新后缓存可能换版，重新按已验证目录读上下文。
     context = json.loads((OUT / 'runs' / run_id / (id_ + '_context.json')).read_text(encoding='utf-8'))
-    answer = preview(context, definition, cash, holdings)
+    if id_ in (personal_preview.PE_ID, personal_preview.DIVIDEND_ID):
+        if payload['runtime']['stale']:
+            raise ValueError('行情或估值数据过期，请先更新行情与建议后再进行首次接入试算')
+        quotes = personal_preview.reference_quotes(id_, payload['data_end'], ROOT)
+        answer = personal_preview.calculate(context, definition, cash, holdings, quotes)
+    else:
+        quotes = personal_preview.reference_quotes(id_, payload['data_end'], ROOT)
+        answer = preview(context, definition, cash, holdings, quotes)
     answer['runtime'] = payload['runtime']
     answer['run_id'] = run_id
     return answer
+
+
+def latest_close(run_id=None):
+    result = snapshot()
+    if run_id and result['run_id'] != run_id:
+        raise ValueError('策略快照已更新，请刷新页面后重新获取最新收盘信号')
+    return latest_close_preview.build(result)
 
 
 def status():

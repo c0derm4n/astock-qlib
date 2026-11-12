@@ -39,7 +39,7 @@ import { isDividendBandStrategy, isIndexStrategy, isValuationStrategy, valuation
 const { snapshot, loading, error, load } = useFormalSnapshot()
 const strategyCount = computed(() => snapshot.value?.strategies?.length || 0)
 const pageTitle = computed(() => strategyCount.value ? `${strategyCount.value}条正式策略研究总览` : '正式策略研究总览')
-const pageSubtitle = computed(() => `当前按稳健、平衡、积极顺序展示 ${strategyCount.value || '三'} 项；积极A按周首信号、T+1收盘进行指数等值回放。先看年度亏损与回撤，再看收益；策略、账户与数据均对应本页运行快照。`)
+const pageSubtitle = computed(() => `当前按平衡、积极、稳健顺序展示 ${strategyCount.value || '三'} 项；稳健策略按周首信号、T+1收盘进行指数等值回放。先看年度亏损与回撤，再看收益；策略、账户与数据均对应本页运行快照。`)
 const audit = computed(() => snapshot.value?.data_audit || {})
 const goalText = value => value ? '达标' : '未达标'
 const holdingCountText = strategy => isDividendBandStrategy(strategy)

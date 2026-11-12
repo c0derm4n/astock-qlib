@@ -110,6 +110,8 @@ def _payload(bundle, strategy_id):
         raise KeyError(strategy_id)
     payload = copy.deepcopy(item)
     payload['runtime'] = runtime_status(payload)
+    from src.account_preview import decorate_strategy
+    decorate_strategy(payload)
     return payload
 
 
