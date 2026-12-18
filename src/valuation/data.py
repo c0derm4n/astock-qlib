@@ -15,7 +15,10 @@ from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-SESSION_CLOCK = time(19, 0)
+from src.service_clock import (AVAILABILITY_BASIS, LEGACY_AVAILABILITY_BASES,
+                               SIGNAL_TIME)
+
+SESSION_CLOCK = SIGNAL_TIME
 
 REQUIRED_COLUMNS: Dict[str, List[str]] = {
     "index_price": [
@@ -82,6 +85,29 @@ def _parse_ts(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series.map(local_stamp), errors="coerce")
 
 
+def align_legacy_availability(frames: Dict[str, pd.DataFrame]) -> int:
+    """将旧版“下一交易日19:00”可用时间重锚到当前正式信号时钟。
+
+    只在正式服务复制历史种子/旧快照时调用。交易日 d 的观测仍保持到下一交易日
+    才可用，只把可用的钟点从 19:00 调整为当前 SIGNAL_TIME，不做同日提前。
+    """
+    changed = 0
+    target = pd.Timedelta(hours=SESSION_CLOCK.hour, minutes=SESSION_CLOCK.minute)
+    for frame in frames.values():
+        if 'availability_basis' not in frame.columns or 'effective_available_at' not in frame.columns:
+            continue
+        mask = frame['availability_basis'].astype(str).isin(LEGACY_AVAILABILITY_BASES)
+        if not mask.any():
+            continue
+        stamps = pd.to_datetime(frame.loc[mask, 'effective_available_at'], errors='coerce')
+        if stamps.isna().any():
+            raise ValueError('旧版可用时间含无效值，不能迁移信号时钟')
+        frame.loc[mask, 'effective_available_at'] = stamps.dt.normalize() + target
+        frame.loc[mask, 'availability_basis'] = AVAILABILITY_BASIS
+        changed += int(mask.sum())
+    return changed
+
+
 # ---------------------------------------------------------------- 交易日历
 def build_calendar(start, end, fallback: Optional[Iterable] = None) -> pd.DatetimeIndex:
     """中国交易日历。优先交易所日历, 无库时退回真实观测日期并显式标记。"""
@@ -91,8 +117,15 @@ def build_calendar(start, end, fallback: Optional[Iterable] = None) -> pd.Dateti
         import exchange_calendars as xcals
 
         cal = xcals.get_calendar("XSHG")
-        sessions = cal.sessions_in_range(start, end)
-        out = pd.DatetimeIndex([pd.Timestamp(s).normalize() for s in sessions])
+        # exchange_calendars 的 XSHG 节假日目前只覆盖到 2026 年末；前瞻窗口
+        # 跨过日历边界时截到最后已知交易日，不能因此让整个策略接口失败。
+        bounded_start = max(start, cal.first_session)
+        bounded_end = min(end, cal.last_session)
+        if bounded_end < bounded_start:
+            out = pd.DatetimeIndex([])
+        else:
+            sessions = cal.sessions_in_range(bounded_start, bounded_end)
+            out = pd.DatetimeIndex([pd.Timestamp(s).normalize() for s in sessions])
     except Exception:  # pragma: no cover - 依赖缺失时的降级
         if fallback is None:
             raise

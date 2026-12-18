@@ -88,6 +88,33 @@ class FormalDividendTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'身份'):
                 module._extend_panel(self.panel,market,self.root,True)
 
+    def test_official_fetch_uses_quarterly_windows_and_keeps_all_sessions(self):
+        names = {'H20269': '中证红利低波动全收益指数', 'H30269': '中证红利低波动指数'}
+        columns = {'H20269': 'red', 'H30269': 'price'}
+        def response_for(url, params=None, timeout=None):
+            code = params['indexCode']
+            start = pd.Timestamp(params['startDate'])
+            end = pd.Timestamp(params['endDate'])
+            dates = self.calendar[(self.calendar >= start) & (self.calendar <= end)]
+            data = [{'indexCode': code, 'indexNameCnAll': names[code],
+                     'tradeDate': day.strftime('%Y%m%d'),
+                     'close': float(self.panel.loc[day, columns[code]])} for day in dates]
+            response = Mock()
+            response.json.return_value = {'code': 200, 'data': data}
+            response.content = json.dumps({'code': 200, 'data': data}).encode('utf-8')
+            response.url = f'https://example.test/{code}/{params["startDate"]}'
+            return response
+        session = Mock(); session.get.side_effect = response_for
+        def wide(field):
+            return pd.DataFrame({'SH511260': 100. if field == 'close' else 1.}, index=self.calendar)
+        market = SimpleNamespace(calendar=self.calendar, wide=wide)
+        with patch.object(module.requests, 'Session', return_value=session):
+            actual, sources = module._extend_panel(self.panel, market, self.root, True)
+        self.assertEqual(actual.index.tolist(), self.calendar.tolist())
+        self.assertEqual(session.get.call_count, 6)
+        self.assertEqual(len(sources), 6)
+        self.assertTrue(actual[['red', 'price', 'bond']].notna().all().all())
+
     def test_no_same_day_gain_and_independent_fee_check(self):
         dates=pd.bdate_range('2026-11-09',periods=3)
         prices=pd.DataFrame({'red':[100.,200.,220.],'bond':100.},index=dates)
@@ -121,6 +148,7 @@ class FormalDividendTests(unittest.TestCase):
         at=pd.Timestamp('2026-11-10 10:00',tz='Asia/Shanghai')
         self.assertEqual(runtime_status(payload,at)['advice_status'],'pending')
         self.assertIn('收盘',runtime_status(payload,at)['advice_label'])
+        payload['data_end']='2026-11-10'
         self.assertEqual(runtime_status(payload,at+pd.Timedelta(hours=6))['advice_status'],'elapsed')
         payload['kind']='fixed'
         self.assertEqual(runtime_status(payload,at)['advice_status'],'elapsed')

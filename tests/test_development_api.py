@@ -71,7 +71,7 @@ class DevelopmentFixture(unittest.TestCase):
             if definition.get('kind') == 'valuation_bands':
                 payload.update(kind='valuation_bands', valuation_data_end=self.dates[-1])
                 pd.DataFrame([{'session': day, 'value': 20., 'valuation_date': day,
-                    'valuation_available_at': day + ' 19:00', 'valuation_lag': 1,
+                    'valuation_available_at': day + ' 16:00', 'valuation_lag': 1,
                     'L1': 21., 'L2': 19., 'L3': 17., 'S': 25., 'phase_before': 'holding',
                     'buy_steps_before': 1, 'reason': 'hold_cooldown', 'detail': '冷却期保持',
                     'eligible': True, 'etf_close': 4.} for day in self.dates]).to_csv(

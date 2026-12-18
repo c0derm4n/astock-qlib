@@ -19,7 +19,7 @@ class AccountPreviewTests(unittest.TestCase):
         self.pe = self.definitions[preview.PE_ID]
         self.dividend = self.definitions[preview.DIVIDEND_ID]
         self.context = {'date': '2026-11-09', 'eligible': ['SH510300'], 'valuation': {
-            'value': 20., 'trade_date': '2026-11-06', 'available_at': '2026-11-09 19:00', 'lag_sessions': 1,
+            'value': 20., 'trade_date': '2026-11-06', 'available_at': '2026-11-09 16:00', 'lag_sessions': 1,
             'entry_upper': 22., 'entry_mid': 18., 'entry_low': 14., 'exit_level': 26.}}
         self.dividend_context = {'date': '2026-11-09', 'dividend_signal': {'red_target': .85, 'bond_target': .10}}
         self.pe_quotes = self.quotes({'SH510300': 4.})

@@ -12,7 +12,7 @@ import pandas as pd
 from backend.main import app
 from backend import strategy_service
 from src.formal_rules import ROOT, registry, weekly_sessions, trend_targets
-from src.formal_service import stats, runtime_status, preview, verify_execution
+from src.formal_service import completed_day, sessions, stats, runtime_status, preview, verify_execution
 from src.formal_adjusted import simulate
 from src.formal_cash import simulate_cash, audit_cash_ledger
 from src.market import load_market
@@ -29,6 +29,36 @@ class FormalRulesTests(unittest.TestCase):
         dates = pd.to_datetime(['2026-09-28', '2026-09-29', '2026-09-30', '2026-10-09', '2026-10-12'])
         self.assertEqual(list(weekly_sessions(dates, dates[0]).strftime('%Y-%m-%d')),
                          ['2026-09-28', '2026-10-09', '2026-10-12'])
+
+    def test_completed_day_switches_at_16_shanghai(self):
+        before = pd.Timestamp('2026-10-12 15:59:59', tz='Asia/Shanghai')
+        after = pd.Timestamp('2026-10-12 16:00:00', tz='Asia/Shanghai')
+        self.assertEqual(completed_day(before), pd.Timestamp('2026-10-09'))
+        self.assertEqual(completed_day(after), pd.Timestamp('2026-10-12'))
+
+    def test_weekly_evaluation_boundary_is_16_shanghai(self):
+        payload = {'data_end': '2026-10-12', 'advice': {'signal_date': '2026-10-12'}}
+        at_before = pd.Timestamp('2026-10-12 15:59:59', tz='Asia/Shanghai')
+        at_after = pd.Timestamp('2026-10-12 16:00:00', tz='Asia/Shanghai')
+        before = runtime_status(payload, at_before)
+        after = runtime_status(payload, at_after)
+        self.assertFalse(before['stale'])
+        self.assertEqual(before['expected_data_end'], '2026-10-09')
+        self.assertEqual(before['next_signal_date'], '2026-10-12')
+        self.assertFalse(after['stale'])
+        self.assertEqual(after['expected_data_end'], '2026-10-12')
+        self.assertEqual(after['next_signal_date'], '2026-10-19')
+        self.assertEqual(after['signal_time'], '16:00')
+        stale_payload = {**payload, 'data_end': '2026-10-09',
+                         'advice': {'signal_date': '2026-10-09'}}
+        self.assertTrue(runtime_status(stale_payload, at_after)['stale'])
+
+    def test_future_window_is_clamped_to_exchange_calendar_end(self):
+        window = sessions('2026-12-01', '2027-01-07')
+        self.assertEqual(str(window[-1].date()), '2026-12-31')
+        payload = {'data_end': '2026-12-07', 'advice': {'signal_date': '2026-12-07'}}
+        status = runtime_status(payload, pd.Timestamp('2026-12-08 09:00', tz='Asia/Shanghai'))
+        self.assertEqual(status['next_signal_date'], '2026-12-14')
 
     def test_annual_dd_includes_previous_year_end(self):
         index = pd.to_datetime(['2016-09-12', '2016-12-30', '2017-01-03', '2017-12-29', '2018-01-02'])

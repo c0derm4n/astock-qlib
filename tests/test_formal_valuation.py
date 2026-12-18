@@ -14,7 +14,7 @@ import requests
 from src import formal_valuation as valuation
 from src.formal_rules import registry
 from src.formal_service import stats, next_session, runtime_status, preview, snapshot_needs_refresh
-from src.valuation.data import load_snapshot
+from src.valuation.data import align_legacy_availability, build_calendar, load_snapshot
 
 
 class ProviderTests(unittest.TestCase):
@@ -31,8 +31,25 @@ class ProviderTests(unittest.TestCase):
         valuation.extend_index_frames(self.frames, '000300', self.incoming, self.calendar, 'hash', '2026-11-09')
         values = self.frames['index_valuation']
         self.assertEqual(values.value.tolist(), [20., 19., 21., 22.])
-        self.assertEqual(values.iloc[2].effective_available_at, pd.Timestamp('2011-01-07 19:00'))
-        self.assertEqual(values.iloc[3].effective_available_at, pd.Timestamp('2011-01-10 19:00'))
+        self.assertEqual(values.iloc[2].effective_available_at, pd.Timestamp('2011-01-07 16:00'))
+        self.assertEqual(values.iloc[3].effective_available_at, pd.Timestamp('2011-01-10 16:00'))
+        self.assertEqual(set(values.availability_basis.dropna()), {'assumed_next_session_16'})
+
+    def test_legacy_next_session_19_is_retimed_to_16_without_same_day_availability(self):
+        frames = {'index_valuation': pd.DataFrame({
+            'trade_date': pd.to_datetime(['2011-01-06']),
+            'effective_available_at': pd.to_datetime(['2011-01-07 19:00:00']),
+            'availability_basis': ['assumed_next_session_19']})}
+        self.assertEqual(align_legacy_availability(frames), 1)
+        row = frames['index_valuation'].iloc[0]
+        self.assertEqual(row.effective_available_at, pd.Timestamp('2011-01-07 16:00:00'))
+        self.assertEqual(row.effective_available_at.date(), pd.Timestamp('2011-01-07').date())
+        self.assertEqual(row.availability_basis, 'assumed_next_session_16')
+        self.assertEqual(align_legacy_availability(frames), 0)
+
+    def test_calendar_lookahead_is_clamped_to_known_exchange_boundary(self):
+        calendar = build_calendar('2026-12-01', '2027-01-07')
+        self.assertEqual(str(calendar[-1].date()), '2026-12-31')
 
     def test_revised_history_and_missing_session_are_rejected_without_mutation(self):
         for incoming in [self.incoming.assign(equalWeightedPeTtm=[20.1, 19., 21., 22.]), self.incoming.drop(index=2)]:
@@ -155,9 +172,9 @@ class StartupUpgradeTests(unittest.TestCase):
             (out / 'current.json').write_text(json.dumps({'directory': 'output/strategies/runs/example',
                                                          'data_end': '2026-11-09'}), encoding='utf-8')
             with patch('src.formal_service.ROOT', root), patch('src.formal_service.OUT', out):
-                self.assertTrue(snapshot_needs_refresh(pd.Timestamp('2026-11-09 20:00', tz='Asia/Shanghai')))
+                self.assertTrue(snapshot_needs_refresh(pd.Timestamp('2026-11-09 16:00', tz='Asia/Shanghai')))
                 (run / 'registration.json').write_text(json.dumps({'registry': spec}), encoding='utf-8')
-                self.assertFalse(snapshot_needs_refresh(pd.Timestamp('2026-11-09 20:00', tz='Asia/Shanghai')))
+                self.assertFalse(snapshot_needs_refresh(pd.Timestamp('2026-11-09 16:00', tz='Asia/Shanghai')))
 
 
 if __name__ == '__main__':

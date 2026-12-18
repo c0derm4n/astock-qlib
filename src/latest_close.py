@@ -16,6 +16,7 @@ from src.formal_dividend import ASSETS as DIVIDEND_ASSETS
 from src.formal_dividend import allocation_advice, signal_detail, signal_frame
 from src.formal_rules import registry
 from src.formal_service import OUT, ROOT, completed_day, context_at, preview
+from src.valuation.data import session_ts
 from src.market import load_market
 from src.valuation.signals import StrategyState
 
@@ -49,7 +50,7 @@ def _latest_available_valuation(run_dir, definition, signal_date, market):
     index_id = '000300' if definition['id'] == personal.PE_ID else '399006'
     frame = frame[(frame['index_id'].astype(str).str.zfill(6) == index_id)
                   & (frame['metric'] == definition['valuation_metric'])].copy()
-    cutoff = pd.Timestamp(signal_date).normalize() + pd.Timedelta(hours=19)
+    cutoff = session_ts(pd.Timestamp(signal_date))
     frame = frame[(frame['trade_date'] <= signal_date)
                   & (frame['effective_available_at'] <= cutoff)]
     if frame.empty:

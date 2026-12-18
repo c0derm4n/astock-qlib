@@ -1,7 +1,7 @@
 {
-  "protocol_id": "formal-valuation-equal-20261109-v1",
-  "implementation_version": "formal-equal-weight-1",
-  "created_at": "2026-11-09",
+  "protocol_id": "formal-valuation-equal-20261130-v2",
+  "implementation_version": "formal-equal-weight-2",
+  "created_at": "2026-11-30",
   "timezone": "Asia/Shanghai",
   "plan_document": "research/valuation_bands/README.md",
   "investment_admission": false,
@@ -10,7 +10,7 @@
     "用户2026-11-09明确允许另建等权版本；原整体法协议和阻塞结论保留。",
     "PE使用equalWeightedPeTtm；PB使用equalWeightedPbTtm；PB财务MRQ口径未验证，不改名PB_MRQ。",
     "仅运行两个主策略及4个执行压力；不据结果调阈值、仓位、冷却或日期。",
-    "今日下载历史为historical_reconstructed，不是原始PIT；保守下一交易日19:00可用模型不消除重述偏差。"
+    "今日下载历史为historical_reconstructed，不是原始PIT；保守下一交易日16:00可用模型不消除重述偏差。"
   ],
   "initial_capital": 1000000.0,
   "research_start": "2016-09-12",
@@ -25,7 +25,7 @@
   "calendar": {
     "exchange": "XSHG",
     "signal_week_anchor": "W-SUN",
-    "signal_clock": "19:00",
+    "signal_clock": "16:00",
     "execution_offset_default": 1
   },
   "calibration": {

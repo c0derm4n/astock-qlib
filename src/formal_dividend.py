@@ -156,30 +156,45 @@ def _extend_panel(frame, market, destination, fetch):
         for column, code, name in [
             ('red', 'H20269', '中证红利低波动全收益指数'),
             ('price', 'H30269', '中证红利低波动指数')]:
+            pieces = []
             for year in range(first_year, end.year + 1):
-                response = session.get(ENDPOINT, params={'indexCode': code, 'startDate': f'{year}0101',
-                    'endDate': min(end, pd.Timestamp(year, 12, 31)).strftime('%Y%m%d')}, timeout=(8, 30))
-                response.raise_for_status()
-                body = response.json()
-                if str(body.get('code')) != '200' or not body.get('data'):
-                    raise ValueError(f'{code}官方行情响应无效')
-                incoming = pd.DataFrame(body['data'])
-                if not incoming.indexCode.eq(code).all() or not incoming.indexNameCnAll.eq(name).all():
-                    raise ValueError(f'{code}指数身份不符合正式定义')
-                incoming.index = pd.to_datetime(incoming.tradeDate, format='%Y%m%d')
-                if incoming.index.has_duplicates:
-                    raise ValueError(f'{code}官方行情日期重复')
-                values = pd.to_numeric(incoming.close)
-                values = values[values.index.isin(calendar)]
-                overlap = frame.index.intersection(values.index)
-                old = frame.loc[overlap, column].dropna()
-                if not np.allclose(old, values.loc[old.index], rtol=0, atol=.000001):
-                    raise ValueError(f'{code}历史发生修订，须核查后新登记，不静默改写')
-                frame = frame.reindex(frame.index.union(values.index))
-                frame.loc[values.index, column] = values
-                path = raw_dir / f'{code}_{year}.json'
-                path.write_bytes(response.content)
-                sources.append({'url': response.url, 'file': str(path.relative_to(destination)), 'sha256': sha256(path)})
+                for quarter in range(1, 5):
+                    start = pd.Timestamp(year, 3 * (quarter - 1) + 1, 1)
+                    if start > end:
+                        break
+                    quarter_end = start + pd.offsets.QuarterEnd(startingMonth=3)
+                    chunk_end = min(quarter_end, end)
+                    # 上游对长区间请求偶尔漏掉最新交易日；按季度取数可避免该缓存/分页问题。
+                    response = session.get(ENDPOINT, params={'indexCode': code,
+                        'startDate': start.strftime('%Y%m%d'), 'endDate': chunk_end.strftime('%Y%m%d')},
+                        timeout=(8, 30))
+                    response.raise_for_status()
+                    body = response.json()
+                    if str(body.get('code')) != '200' or not body.get('data'):
+                        raise ValueError(f'{code}官方行情响应无效')
+                    incoming = pd.DataFrame(body['data'])
+                    if not incoming.indexCode.eq(code).all() or not incoming.indexNameCnAll.eq(name).all():
+                        raise ValueError(f'{code}指数身份不符合正式定义')
+                    incoming.index = pd.to_datetime(incoming.tradeDate, format='%Y%m%d')
+                    if incoming.index.has_duplicates:
+                        raise ValueError(f'{code}官方行情日期重复')
+                    values = pd.to_numeric(incoming.close)
+                    pieces.append(values[values.index.isin(calendar)])
+                    path = raw_dir / f'{code}_{year}Q{quarter}.json'
+                    path.write_bytes(response.content)
+                    sources.append({'url': response.url, 'file': str(path.relative_to(destination)),
+                                    'sha256': sha256(path)})
+            if not pieces:
+                raise ValueError(f'{code}官方行情响应为空')
+            values = pd.concat(pieces).sort_index()
+            if values.index.has_duplicates:
+                raise ValueError(f'{code}官方行情日期重复')
+            overlap = frame.index.intersection(values.index)
+            old = frame.loc[overlap, column].dropna()
+            if not np.allclose(old, values.loc[old.index], rtol=0, atol=.000001):
+                raise ValueError(f'{code}历史发生修订，须核查后新登记，不静默改写')
+            frame = frame.reindex(frame.index.union(values.index))
+            frame.loc[values.index, column] = values
     frame = frame.reindex(calendar)
     close = market.wide('close')['SH511260']
     factor = market.wide('adj_factor')['SH511260'].ffill()

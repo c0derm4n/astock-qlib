@@ -18,6 +18,7 @@ from src.formal_orders import plan_orders
 from src.formal_rules import ROOT, SYMBOLS, registry, weekly_sessions, trend_targets
 from src.formal_cash import simulate_cash, audit_cash_ledger
 from src.formal_history import weekly_holdings_history
+from src.service_clock import SIGNAL_TIME, SIGNAL_TIME_LABEL
 
 OUT = ROOT / 'output/strategies'
 DATABASE = ROOT / 'data/formal/market.duckdb'
@@ -29,20 +30,28 @@ def now():
 
 
 def sessions(start, end):
-    return xcals.get_calendar('XSHG').sessions_in_range(pd.Timestamp(start), pd.Timestamp(end))
+    calendar = xcals.get_calendar('XSHG')
+    start = max(pd.Timestamp(start).normalize(), calendar.first_session)
+    end = min(pd.Timestamp(end).normalize(), calendar.last_session)
+    if end < start:
+        return calendar.sessions_in_range(calendar.first_session, calendar.first_session)[:0]
+    return calendar.sessions_in_range(start, end)
 
 
 def completed_day(at=None):
     at = at if at is not None else now()
     day = at.tz_localize(None).normalize()
     dates = sessions(day - pd.Timedelta(days=20), day)
-    if at.hour < 19:
+    if at.time() < SIGNAL_TIME:
         dates = dates[dates < day]
     return dates[-1]
 
 
 def next_session(day):
-    return sessions(pd.Timestamp(day) + pd.Timedelta(days=1), pd.Timestamp(day) + pd.Timedelta(days=30))[0]
+    future = sessions(pd.Timestamp(day) + pd.Timedelta(days=1), pd.Timestamp(day) + pd.Timedelta(days=30))
+    if not len(future):
+        raise ValueError('交易所日历未覆盖下一交易日')
+    return future[0]
 
 
 def snapshot_needs_refresh(at=None):
@@ -65,7 +74,8 @@ def runtime_status(payload, at=None):
     expected = completed_day(at)
     stale = pd.Timestamp(payload['data_end']) < expected
     if payload.get('kind') == 'index_benchmark':
-        return {'expected_data_end': str(expected.date()), 'stale': stale, 'valuation_stale': False,
+        return {'signal_time': SIGNAL_TIME_LABEL, 'expected_data_end': str(expected.date()),
+                'stale': stale, 'valuation_stale': False,
                 'advice_status': 'stale' if stale else 'reference',
                 'advice_label': '指数数据过期 · 请先刷新' if stale else '全收益指数参考 · 不生成订单',
                 'execution_date': None, 'next_signal_date': None, 'can_execute': False, 'paper_only': True}
@@ -89,11 +99,12 @@ def runtime_status(payload, at=None):
     else:
         status, label = 'pending', '下一交易日收盘模拟调仓' if payload.get('kind') == 'dividend_band' else '下一交易日开盘待评估'
     future = sessions(today - pd.Timedelta(days=14), today + pd.Timedelta(days=30))
-    first = weekly_sessions(future, future[0])
-    remaining = first[(first > today) | ((first == today) & (at.hour < 19))]
-    return {'expected_data_end': str(expected.date()), 'stale': stale, 'valuation_stale': valuation_stale, 'advice_status': status,
+    first = weekly_sessions(future, future[0]) if len(future) else future
+    remaining = first[(first > today) | ((first == today) & (at.time() < SIGNAL_TIME))]
+    return {'signal_time': SIGNAL_TIME_LABEL, 'expected_data_end': str(expected.date()),
+            'stale': stale, 'valuation_stale': valuation_stale, 'advice_status': status,
             'advice_label': label, 'execution_date': str(execute.date()),
-            'next_signal_date': str(remaining[0].date()),
+            'next_signal_date': str(remaining[0].date()) if len(remaining) else None,
             'can_execute': False, 'paper_only': True}
 
 
@@ -239,7 +250,7 @@ def check_new_actions(market, action_spec):
             raise ValueError(f'{symbol} 新增公司行动缺少登记/支付日证据，请补齐 strategy_corporate_actions.json')
 
 
-def build(fetch=False):
+def build(fetch=False, as_of=None):
     OUT.mkdir(parents=True, exist_ok=True)
     with FileLock(str(OUT / 'refresh.lock'), timeout=0):
         if not DATABASE.exists():
@@ -251,14 +262,15 @@ def build(fetch=False):
             DATABASE.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(SEED, DATABASE)
         refresh_error = None
+        fetch_end = pd.Timestamp(as_of).normalize() if as_of else completed_day()
         if fetch:
             try:
                 from src.formal_ingest import run_free_update
-                run_free_update(DATABASE, OUT, end=completed_day())
+                run_free_update(DATABASE, OUT, end=fetch_end)
             except Exception as exc:
                 refresh_error = f'{type(exc).__name__}: {exc}'
                 print(f'增量更新未通过，使用最后有效数据库：{refresh_error}', flush=True)
-        market = load_market(DATABASE)
+        market = load_market(DATABASE, as_of=as_of)
         spec = registry()
         action_spec = json.loads((ROOT / 'strategy_corporate_actions.json').read_text(encoding='utf-8'))
         check_new_actions(market, action_spec)
@@ -288,7 +300,8 @@ def build(fetch=False):
         source_files = [ROOT / 'strategy_registry.json', ROOT / 'strategy_corporate_actions.json',
                         *sorted((ROOT / 'src').glob('formal_*.py')), ROOT / 'src/portfolio.py',
                         ROOT / 'src/market.py', ROOT / 'src/universe_filter.py', DIVIDEND_SEED, DIVIDEND_SEED.with_suffix('.metadata.json'),
-                        VALUATION_PROTOCOL, *sorted((ROOT / 'src/valuation').glob('*.py')),
+                        VALUATION_PROTOCOL, ROOT / 'src/service_clock.py',
+                        *sorted((ROOT / 'src/valuation').glob('*.py')),
                         VALUATION_SEED, *[VALUATION_SEED.parent / entry['path'] for entry in
                             json.loads(VALUATION_SEED.read_text(encoding='utf-8'))['files']]]
         hashes = {p.relative_to(ROOT).as_posix(): sha256(p) for p in source_files}
@@ -387,5 +400,6 @@ def build(fetch=False):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--fetch', action='store_true', help='先尝试增量更新行情；失败保留最后有效数据')
+    parser.add_argument('--as-of', help='按指定交易日重建共同快照；用于上游数据源尚未更新当日数据时')
     args = parser.parse_args()
-    build(fetch=args.fetch)
+    build(fetch=args.fetch, as_of=args.as_of)

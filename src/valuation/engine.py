@@ -673,7 +673,7 @@ def replay(
         if status not in ("historical_run_complete", "synthetic_pipeline_validated"):
             break
 
-        # 4) 周度信号(19:00, 收盘后)
+        # 4) 周度信号(16:00, 收盘后)
         if session in signal_sessions:
             year = int(session.year)
             snapshot = book.get(year, snapshot_ts=session_ts(session))

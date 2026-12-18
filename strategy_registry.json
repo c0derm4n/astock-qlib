@@ -1,9 +1,9 @@
 {
-  "version": "3.4.0",
+  "version": "3.5.0",
   "start": "2016-09-12",
   "initial_capital": 1000000,
   "cadence": "weekly_first_session_close_per_strategy_execution",
-  "decision_time": "19:00 Asia/Shanghai",
+  "decision_time": "16:00 Asia/Shanghai",
   "goals": {
     "cagr": 0.135,
     "worst_complete_year": -0.05,

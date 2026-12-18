@@ -21,7 +21,7 @@ from src.utils import to_qlib_symbol
 from backend.strategy_api import router as strategy_router
 from backend.development_api import router as development_router
 
-app = FastAPI(title="A股ETF三策略与开发后台 API", version="3.4.0")
+app = FastAPI(title="A股ETF三策略与开发后台 API", version="3.5.0")
 app.include_router(strategy_router)
 app.include_router(development_router)
 

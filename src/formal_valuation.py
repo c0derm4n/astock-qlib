@@ -16,7 +16,9 @@ import universe
 from src.artifacts import json_safe, write_json_atomic
 from src.runs import sha256
 from src.formal_history import weekly_holdings_history
-from src.valuation.data import load_snapshot, build_calendar
+from src.service_clock import (AVAILABILITY_BASIS, LEGACY_AVAILABILITY_BASES,
+                               SIGNAL_TIME, SIGNAL_TIME_LABEL)
+from src.valuation.data import load_snapshot, build_calendar, align_legacy_availability
 from src.valuation.engine import replay
 from src.valuation.verify import _recompute_case
 
@@ -83,17 +85,18 @@ def extend_index_frames(frames, code, incoming, calendar, digest, fetched_at):
     extra = incoming[incoming.index > old.index.max()]
     if extra.empty:
         return
-    # 继续采用已审查版本的下一交易日19:00可得假设，不改为当日可得。
-    available = [calendar[calendar.get_loc(day) + 1] + pd.Timedelta(hours=19) for day in extra.index]
+    # 继续采用保守的下一交易日可用假设，不改为当日可得；钟点随正式信号时点调整。
+    available = [calendar[calendar.get_loc(day) + 1]
+                 + pd.Timedelta(hours=SIGNAL_TIME.hour, minutes=SIGNAL_TIME.minute) for day in extra.index]
     prices = pd.DataFrame({'index_id': code, 'trade_date': extra.index, 'close': extra.close.to_numpy(),
                            'price_type': 'price_index_close', 'source_id': 'etfrun_public_html',
-                           'effective_available_at': available, 'availability_basis': 'assumed_next_session_19',
+                           'effective_available_at': available, 'availability_basis': AVAILABILITY_BASIS,
                            'raw_sha256': digest})
     valuations = pd.DataFrame({'index_id': code, 'trade_date': extra.index, 'metric': metric,
         'value': extra[field].to_numpy(), 'aggregation_method': 'provider_declared_equal_weight',
         'financial_basis': 'TTM' if code == '000300' else 'provider_equalWeightedPbTtm_MRQ_unverified',
         'source_id': 'etfrun_public_html', 'source_published_at': pd.NaT,
-        'effective_available_at': available, 'availability_basis': 'assumed_next_session_19',
+        'effective_available_at': available, 'availability_basis': AVAILABILITY_BASIS,
         'fetched_at': fetched_at, 'revision_id': 'formal_append_only', 'raw_sha256': digest})
     frames['index_price'] = pd.concat([frames['index_price'], prices], ignore_index=True)
     frames['index_valuation'] = pd.concat([frames['index_valuation'], valuations], ignore_index=True)
@@ -106,6 +109,7 @@ def prepare_data(directory, market, action_spec, fetch=False, previous_manifest=
     if parent.dataset_kind != 'real':
         raise ValueError('正式估值输入必须为真实数据')
     frames = {name: frame.copy() for name, frame in parent.frames.items()}
+    availability_retimed_rows = align_legacy_availability(frames)
     from src.formal_rules import registry
     definitions = [d for d in registry()['strategies'] if d.get('kind') == 'valuation_bands']
     codes = {'000300' if d['id'] == IDS[0] else '399006' for d in definitions}
@@ -150,7 +154,9 @@ def prepare_data(directory, market, action_spec, fetch=False, previous_manifest=
         bars = pd.DataFrame({'symbol': symbol, 'trade_date': extra.date, 'open': extra.open,
             'high': extra.high, 'low': extra.low, 'close': extra.close, 'volume_shares': extra.volume * 100,
             'amount_cny': extra.amount, 'source_id': extra.source,
-            'available_at': extra.date + pd.Timedelta(hours=16), 'raw_sha256': market.fingerprint})
+            'available_at': extra.date + pd.Timedelta(hours=SIGNAL_TIME.hour,
+                                                              minutes=SIGNAL_TIME.minute),
+            'raw_sha256': market.fingerprint})
         frames['etf_bars'] = pd.concat([old, bars], ignore_index=True)
         # 新公司行动必须有明确登记/支付日；历史事件保留种子证据口径。
         for action in action_spec['actions']:
@@ -168,9 +174,16 @@ def prepare_data(directory, market, action_spec, fetch=False, previous_manifest=
                 'date_evidence_basis': 'formal_action_registry',
                 'evidence_sha256': sha256(ROOT / 'strategy_corporate_actions.json')}
             frames['etf_actions'] = pd.concat([frames['etf_actions'], pd.DataFrame([event])], ignore_index=True)
+    notes = [str(note).replace('assumed_next_session_19', AVAILABILITY_BASIS).replace('19:00', SIGNAL_TIME_LABEL)
+             for note in parent.manifest.get('notes', [])]
+    notes.append(f'正式信号时钟为上海时间{SIGNAL_TIME_LABEL}；历史观测保留下一交易日可用延迟。')
     manifest = {**parent.manifest, 'data_version': directory.name, 'files': [],
         'parent_manifest_path': str(parent_path.resolve()), 'parent_manifest_sha256': sha256(parent_path),
         'calendar': {'start': '2010-01-01', 'end': str(calendar[-1].date())},
+        'signal_clock': SIGNAL_TIME_LABEL,
+        'availability_alignment': {'legacy_bases': list(LEGACY_AVAILABILITY_BASES),
+            'current_basis': AVAILABILITY_BASIS, 'rows_retimed': availability_retimed_rows},
+        'notes': notes,
         'formal_refresh_sources': sources, 'formal_refresh_errors': errors,
         'created_at': pd.Timestamp.now(tz='Asia/Shanghai').isoformat()}
     for name, frame in frames.items():
@@ -200,6 +213,7 @@ def valuation_row(signal, definition):
 
 def build_strategy(directory, definition, spec, data, run_id, end, stats_fn, next_session_fn):
     protocol = json.loads(PROTOCOL.read_text(encoding='utf-8'))
+    align_legacy_availability(data.frames)
     if protocol['research_start'] != spec['start'] or protocol['initial_capital'] != spec['initial_capital']:
         raise ValueError('估值策略共同起点/初始资金与正式登记不一致')
     case = next(c for c in protocol['cases'] if c['id'] == definition['case_id'])
@@ -301,7 +315,7 @@ def build_strategy(directory, definition, spec, data, run_id, end, stats_fn, nex
         'advice': {'signal_date': str(signal_date.date()), 'execution_date': str(next_session_fn(signal_date).date()),
             'account': float(signal_day.nav), 'cash': float(signal_day.cash), 'rows': rows, 'orders_count': len(orders),
             'blocked': bool(blocked), 'blocked_reason': '估值或年度校准数据不可用，暂停新增建议' if blocked else None,
-            'basis': '模型账户历史批次与冷却状态；周首19:00评估、下一交易日开盘模拟执行',
+            'basis': f'模型账户历史批次与冷却状态；周首{SIGNAL_TIME_LABEL}评估、下一交易日开盘模拟执行',
             'decision_detail': latest['detail']},
         'series': {'dates': report.index.strftime('%Y-%m-%d').tolist(), 'capital': report.account.tolist(),
                    'drawdown': (-dd).tolist(), 'cash': report.cash.tolist()},
